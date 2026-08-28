@@ -53,9 +53,11 @@ interface Props {
   scanning: boolean;
   onRefresh: () => void;
   onCopy: () => void;
+  live?: boolean;
+  lastUpdate?: number;
 }
 
-const SignalTab: React.FC<Props> = ({ signal: s, scanning, onRefresh, onCopy }) => {
+const SignalTab: React.FC<Props> = ({ signal: s, scanning, onRefresh, onCopy, live, lastUpdate }) => {
   const long = s.bias === "LONG";
   const okConf = s.confluences.filter((c) => c.ok).length;
 
@@ -83,8 +85,14 @@ const SignalTab: React.FC<Props> = ({ signal: s, scanning, onRefresh, onCopy }) 
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <Chip tone={long ? "long" : "short"}>{long ? "Biais haussier" : "Biais baissier"}</Chip>
-              <Chip tone="mute">Scan {scanTime}</Chip>
-              <Chip tone="gold">{okConf}/9 confluences</Chip>
+              {live ? (
+                <Chip tone="long">
+                  Temps réel · {lastUpdate ? new Date(lastUpdate).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "…"}
+                </Chip>
+              ) : (
+                <Chip tone="mute">Scan {scanTime}</Chip>
+              )}
+              <Chip tone="gold">{okConf}/{s.confluences.length} confluences</Chip>
             </div>
           </div>
           <div className="shrink-0">
@@ -232,12 +240,19 @@ const SignalTab: React.FC<Props> = ({ signal: s, scanning, onRefresh, onCopy }) 
           disabled={scanning}
           className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#e6b450] py-3.5 text-sm font-bold text-[#0b0e13] shadow-[0_6px_24px_rgba(230,180,80,0.3)] transition-all duration-200 hover:bg-[#f6d489] active:scale-[0.97] disabled:opacity-50"
         >
-          <IconRefresh size={16} className={scanning ? "animate-spin" : ""} /> Actualiser
+          <IconRefresh size={16} className={scanning ? "animate-spin" : ""} /> {live ? "Actualiser (live)" : "Actualiser"}
         </button>
       </div>
 
       <p className="rise px-2 text-center text-[10.5px] leading-relaxed text-[#5c6578]" style={{ animationDelay: "0.36s" }}>
-        Moteur d'analyse pédagogique sur données simulées — ne constitue pas un conseil financier.
+        {live ? (
+          <>
+            Bougies réelles XAU/USD fournies par <span className="text-[#8b95a7]">Twelve Data</span> — analyse SMC générée localement.
+          </>
+        ) : (
+          <>Moteur d'analyse pédagogique sur données simulées.</>
+        )}{" "}
+        Ne constitue pas un conseil financier.
         <br />
         Trading de l'or à effet de levier : risque de perte en capital.
       </p>

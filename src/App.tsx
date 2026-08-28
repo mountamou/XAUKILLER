@@ -3,7 +3,8 @@ import AnalysisTab from "./components/AnalysisTab";
 import SignalTab from "./components/SignalTab";
 import SessionsTab from "./components/SessionsTab";
 import ToolsTab from "./components/ToolsTab";
-import { IconBolt, IconCalc, IconIngot, IconLayers, IconRadar, PriceSpark, Toast } from "./components/ui";
+import SettingsSheet from "./components/SettingsSheet";
+import { IconBolt, IconCalc, IconGear, IconIngot, IconLayers, IconRadar, PriceSpark, Toast } from "./components/ui";
 import {
   fmt,
   generateSignal,
@@ -14,6 +15,8 @@ import {
   signalToText,
   upcomingEvents,
 } from "./lib/engine";
+import { buildLiveSignal } from "./lib/liveEngine";
+import { tdFetchAll, tdPrice, tdQuote, TdError, type TdQuote } from "./lib/twelvedata";
 
 type Tab = "signal" | "analyse" | "sessions" | "outils";
 
@@ -26,24 +29,35 @@ const TABS: { id: Tab; label: string; icon: (p: { size?: number; className?: str
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("signal");
-  const [signal, setSignal] = useState(() => generateSignal((Math.floor(Date.now() / 3600000) ^ 0x51ab) >>> 0));
 
-  // ── ticker simulé ──
+  // ── configuration Twelve Data (persistée en local) ──
+  const [apiKey, setApiKey] = useState(() => localStorage.getItem("aurum.td.key") ?? "");
+  const [mode, setMode] = useState<"sim" | "live">(() =>
+    localStorage.getItem("aurum.td.mode") === "live" && localStorage.getItem("aurum.td.key") ? "live" : "sim"
+  );
+  const keyRef = useRef(apiKey);
+  keyRef.current = apiKey;
+
+  const [signal, setSignal] = useState(() => generateSignal((Math.floor(Date.now() / 3600000) ^ 0x51ab) >>> 0));
+  const [quote, setQuote] = useState<TdQuote | null>(null);
+  const [liveMeta, setLiveMeta] = useState<{ fetchedAt: number } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // ── ticker ──
   const [price, setPrice] = useState(signal.price);
   const [ticks, setTicks] = useState<number[]>([signal.price]);
   const [dir, setDir] = useState<"up" | "down">("up");
   const sessionOpen = useRef(signal.price);
 
-  useEffect(() => {
-    const id = setInterval(() => {
-      setPrice((p) => {
-        const next = Math.round((p + (Math.random() - 0.48) * 1.6) * 100) / 100;
-        setDir(next >= p ? "up" : "down");
-        setTicks((t) => [...t.slice(-27), next]);
-        return next;
-      });
-    }, 1400);
-    return () => clearInterval(id);
+  // ── toast générique ──
+  const [toast, setToast] = useState(false);
+  const [toastMsg, setToastMsg] = useState("Signal copié au format institutionnel");
+  const toastTimer = useRef<number | undefined>(undefined);
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setToast(true);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(false), 2600);
   }, []);
 
   // ── horloge marchés ──
@@ -52,14 +66,71 @@ export default function App() {
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
   }, []);
-
   const events = useMemo(() => upcomingEvents(new Date()), []);
   const activeSession = SESSIONS.find((s) => isActiveBlock(s, nowUTCHours(now)));
 
-  // ── scan d'actualisation ──
+  // ── actualisation LIVE (Twelve Data) ──
+  const fetchingRef = useRef(false);
+  const refreshLive = useCallback(
+    async (silent = false) => {
+      const key = keyRef.current;
+      if (!key || fetchingRef.current) return;
+      fetchingRef.current = true;
+      if (!silent) {
+        setScanning(true);
+        setScanStep(0);
+      }
+      const stepId = silent
+        ? 0
+        : window.setInterval(() => setScanStep((s) => Math.min(s + 1, SCAN_STEPS.length - 1)), 550);
+      try {
+        const [cd, q] = await Promise.all([tdFetchAll(key), tdQuote(key)]);
+        const lastM15 = cd.m15[cd.m15.length - 1];
+        const spot = q.price > 0 ? q.price : lastM15.c;
+        const sig = buildLiveSignal(cd, spot, Date.now());
+        setSignal(sig);
+        setQuote(q);
+        setLiveMeta({ fetchedAt: Date.now() });
+        sessionOpen.current = q.open > 0 ? q.open : spot;
+        setPrice(spot);
+        setDir(lastM15.c >= lastM15.o ? "up" : "down");
+        setTicks(cd.m15.slice(-28).map((c) => c.c));
+        if (!silent) {
+          showToast("Analyse live actualisée — bougies réelles");
+          setTab("signal");
+        }
+      } catch (e) {
+        const msg = e instanceof TdError ? e.message : "Erreur lors de l'actualisation live.";
+        showToast(msg);
+        if (e instanceof TdError && (e.code === 401 || e.code === 404)) {
+          setMode("sim");
+          localStorage.setItem("aurum.td.mode", "sim");
+        }
+      } finally {
+        if (stepId) window.clearInterval(stepId);
+        setScanStep(SCAN_STEPS.length);
+        window.setTimeout(() => {
+          setScanning(false);
+          fetchingRef.current = false;
+        }, silent ? 0 : 400);
+      }
+    },
+    [showToast]
+  );
+
+  // démarrage en mode live
+  const bootedRef = useRef(false);
+  useEffect(() => {
+    if (bootedRef.current) return;
+    bootedRef.current = true;
+    if (mode === "live" && apiKey) void refreshLive();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── scan d'actualisation (simulation) ──
   const [scanning, setScanning] = useState(false);
   const [scanStep, setScanStep] = useState(0);
-  const refresh = useCallback(() => {
+  const refreshSim = useCallback(() => {
     if (scanning) return;
     setScanning(true);
     setScanStep(0);
@@ -80,17 +151,68 @@ export default function App() {
     }, 420);
   }, [scanning]);
 
+  const refresh = useCallback(() => {
+    if (mode === "live") void refreshLive();
+    else refreshSim();
+  }, [mode, refreshLive, refreshSim]);
+
+  // ── ticker simulé (mode sim uniquement) ──
+  useEffect(() => {
+    if (mode !== "sim") return;
+    const id = setInterval(() => {
+      setPrice((p) => {
+        const next = Math.round((p + (Math.random() - 0.48) * 1.6) * 100) / 100;
+        setDir(next >= p ? "up" : "down");
+        setTicks((t) => [...t.slice(-27), next]);
+        return next;
+      });
+    }, 1400);
+    return () => clearInterval(id);
+  }, [mode]);
+
+  // ── ticker live : 1 crédit / minute ──
+  useEffect(() => {
+    if (mode !== "live" || !apiKey) return;
+    const id = window.setInterval(() => {
+      void (async () => {
+        try {
+          const p = await tdPrice(apiKey);
+          setPrice((prev) => {
+            setDir(p >= prev ? "up" : "down");
+            return p;
+          });
+          setTicks((t) => [...t.slice(-27), p]);
+        } catch {
+          /* limite de crédits — on garde le dernier prix connu */
+        }
+      })();
+    }, 60000);
+    return () => window.clearInterval(id);
+  }, [mode, apiKey]);
+
+  // ── réglages source de données ──
+  const saveSettings = useCallback(
+    (key: string, m: "sim" | "live") => {
+      setApiKey(key);
+      keyRef.current = key;
+      localStorage.setItem("aurum.td.key", key);
+      setMode(m);
+      localStorage.setItem("aurum.td.mode", m);
+      if (m === "live" && key) {
+        showToast("Connexion à Twelve Data — récupération des bougies…");
+        void refreshLive();
+      } else {
+        setQuote(null);
+        setLiveMeta(null);
+        showToast(m === "sim" ? "Mode simulation activé" : "Réglages enregistrés");
+      }
+    },
+    [refreshLive, showToast]
+  );
+
   // ── copie du signal ──
-  const [toast, setToast] = useState(false);
-  const toastTimer = useRef<number | undefined>(undefined);
-  const showToast = (msg: string) => {
-    setToast(true);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(false), 2200);
-    void msg;
-  };
   const copySignal = useCallback(async () => {
-    const text = signalToText(signal);
+    const text = signalToText(signal) + (mode === "live" ? "\nSource : données réelles Twelve Data (XAU/USD)" : "");
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -102,10 +224,12 @@ export default function App() {
       ta.remove();
     }
     showToast("Signal copié au format institutionnel");
-  }, [signal]);
+  }, [signal, mode, showToast]);
 
   const change = price - sessionOpen.current;
   const changePct = (change / sessionOpen.current) * 100;
+  const dayHigh = quote && quote.high > 0 ? quote.high : sessionOpen.current + 14.2;
+  const dayLow = quote && quote.low > 0 ? quote.low : sessionOpen.current - 12.8;
 
   return (
     <div className="min-h-dvh">
@@ -129,12 +253,25 @@ export default function App() {
               </div>
             </div>
             <div className="flex items-center gap-1.5">
-              <span className="flex items-center gap-1.5 rounded-md border border-[#2fd08c]/35 bg-[#2fd08c]/10 px-2 py-1 text-[10px] font-bold text-[#5fe3ac]">
-                <span className="pulse-dot h-1.5 w-1.5 rounded-full bg-[#2fd08c]" /> LIVE
-              </span>
-              <span className={`rounded-md border px-2 py-1 text-[10px] font-bold ${activeSession ? "border-[#e6b450]/40 bg-[#e6b450]/10 text-[#f6d489]" : "border-white/10 bg-white/[0.04] text-[#8b95a7]"}`}>
+              {mode === "live" ? (
+                <span className="flex items-center gap-1.5 rounded-md border border-[#2fd08c]/35 bg-[#2fd08c]/10 px-2 py-1 text-[10px] font-bold text-[#5fe3ac]">
+                  <span className="pulse-dot h-1.5 w-1.5 rounded-full bg-[#2fd08c]" /> TD LIVE
+                </span>
+              ) : (
+                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-bold tracking-wide text-[#8b95a7]">
+                  SIM
+                </span>
+              )}
+              <span className={`hidden min-[350px]:inline rounded-md border px-2 py-1 text-[10px] font-bold ${activeSession ? "border-[#e6b450]/40 bg-[#e6b450]/10 text-[#f6d489]" : "border-white/10 bg-white/[0.04] text-[#8b95a7]"}`}>
                 {activeSession ? activeSession.name.split(" ")[0] : "Hors session"}
               </span>
+              <button
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Réglages de la source de données"
+                className="rounded-md border border-[#232c3b] p-1.5 text-[#8b95a7] transition-all duration-200 hover:border-[#e6b450]/50 hover:text-[#f6d489] active:scale-90"
+              >
+                <IconGear size={15} />
+              </button>
             </div>
           </div>
 
@@ -150,7 +287,7 @@ export default function App() {
                 </span>
               </div>
               <div className="font-mono mt-1 text-[10px] text-[#5c6578]">
-                H&nbsp;{fmt(sessionOpen.current + 14.2)} · B&nbsp;{fmt(sessionOpen.current - 12.8)} · spread 0,3
+                H&nbsp;{fmt(dayHigh)} · B&nbsp;{fmt(dayLow)} · {mode === "live" ? `MAJ ${new Date(liveMeta?.fetchedAt ?? Date.now()).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` : "flux simulé"}
               </div>
             </div>
             <div className="hidden shrink-0 min-[370px]:block">
@@ -162,7 +299,14 @@ export default function App() {
         {/* ── Contenu ── */}
         <main className="relative px-4 pt-4 pb-32">
           {tab === "signal" && (
-            <SignalTab signal={signal} scanning={scanning} onRefresh={refresh} onCopy={copySignal} />
+            <SignalTab
+              signal={signal}
+              scanning={scanning}
+              onRefresh={refresh}
+              onCopy={copySignal}
+              live={mode === "live"}
+              lastUpdate={liveMeta?.fetchedAt}
+            />
           )}
           {tab === "analyse" && <AnalysisTab signal={signal} />}
           {tab === "sessions" && <SessionsTab now={now} events={events} />}
@@ -173,8 +317,11 @@ export default function App() {
             <div className="absolute inset-x-4 top-4 bottom-4 z-40 flex items-start justify-center">
               <div className="relative w-full overflow-hidden rounded-xl border border-[#e6b450]/35 bg-[#0f141d]/97 p-4 shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
                 <div className="scanline pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-transparent via-[#e6b450]/12 to-transparent" />
-                <div className="font-disp mb-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#f6d489]">
-                  Analyse institutionnelle en cours
+                <div className="font-disp mb-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#f6d489]">
+                  {mode === "live" ? "Analyse temps réel (Twelve Data)" : "Analyse institutionnelle en cours"}
+                </div>
+                <div className="mb-3 text-[10px] text-[#5c6578]">
+                  {mode === "live" ? "Récupération M15 · H1 · H4 · D1 — 4 crédits API" : "Moteur multi-stratégies"}
                 </div>
                 <ul className="space-y-2.5">
                   {SCAN_STEPS.map((st, i) => (
@@ -234,7 +381,16 @@ export default function App() {
           </div>
         </nav>
 
-        <Toast msg="Signal copié au format institutionnel" show={toast} />
+        <SettingsSheet
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          apiKey={apiKey}
+          mode={mode}
+          onSave={saveSettings}
+          onTestResult={(msg) => showToast(msg)}
+        />
+
+        <Toast msg={toastMsg} show={toast} />
       </div>
     </div>
   );

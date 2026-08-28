@@ -98,6 +98,21 @@ export const IconWifi = (p: IconProps) => (
     <path d="M5 12.5a10 10 0 0 1 14 0" /><path d="M8.5 15.5a5 5 0 0 1 7 0" /><path d="M12 19h.01" /><path d="M2 9a15 15 0 0 1 20 0" />
   </svg>
 );
+export const IconPackage = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M21 8 12 3 3 8v8l9 5 9-5V8Z" /><path d="M3 8l9 5 9-5" /><path d="M12 13v8" /><path d="M7.5 5.5l9 5" />
+  </svg>
+);
+export const IconPhone = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" />
+  </svg>
+);
+export const IconTerminal = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="m5 7 5 5-5 5" /><path d="M12.5 17H19" /><rect x="2" y="3" width="20" height="18" rx="2.5" opacity="0" /><path d="M3.5 5A1.5 1.5 0 0 1 5 3.5h14A1.5 1.5 0 0 1 20.5 5v14a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19Z" />
+  </svg>
+);
 
 // ─── Petits composants ────────────────────────────────────────────────────────
 export const Chip: React.FC<{ children: React.ReactNode; tone?: "gold" | "long" | "short" | "warn" | "mute" | "panel" }> = ({

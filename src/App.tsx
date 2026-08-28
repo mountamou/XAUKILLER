@@ -4,7 +4,8 @@ import SignalTab from "./components/SignalTab";
 import SessionsTab from "./components/SessionsTab";
 import ToolsTab from "./components/ToolsTab";
 import SettingsSheet from "./components/SettingsSheet";
-import { IconBolt, IconCalc, IconGear, IconIngot, IconLayers, IconRadar, PriceSpark, Toast } from "./components/ui";
+import AppSheet, { type BIPEvent } from "./components/AppSheet";
+import { IconBolt, IconCalc, IconGear, IconIngot, IconLayers, IconPackage, IconRadar, PriceSpark, Toast } from "./components/ui";
 import {
   fmt,
   generateSignal,
@@ -42,6 +43,8 @@ export default function App() {
   const [quote, setQuote] = useState<TdQuote | null>(null);
   const [liveMeta, setLiveMeta] = useState<{ fetchedAt: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [appOpen, setAppOpen] = useState(false);
+  const [installEvt, setInstallEvt] = useState<BIPEvent | null>(null);
 
   // ── ticker ──
   const [price, setPrice] = useState(signal.price);
@@ -59,6 +62,24 @@ export default function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(false), 2600);
   }, []);
+
+  // ── installation PWA / APK ──
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallEvt(e as BIPEvent);
+    };
+    const onInstalled = () => {
+      setInstallEvt(null);
+      showToast("AURUM IQ installée sur l'appareil");
+    };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, [showToast]);
 
   // ── horloge marchés ──
   const [now, setNow] = useState(() => new Date());
@@ -266,6 +287,13 @@ export default function App() {
                 {activeSession ? activeSession.name.split(" ")[0] : "Hors session"}
               </span>
               <button
+                onClick={() => setAppOpen(true)}
+                aria-label="Installer l'application ou générer un APK"
+                className="rounded-md border border-[#232c3b] p-1.5 text-[#8b95a7] transition-all duration-200 hover:border-[#e6b450]/50 hover:text-[#f6d489] active:scale-90"
+              >
+                <IconPackage size={15} />
+              </button>
+              <button
                 onClick={() => setSettingsOpen(true)}
                 aria-label="Réglages de la source de données"
                 className="rounded-md border border-[#232c3b] p-1.5 text-[#8b95a7] transition-all duration-200 hover:border-[#e6b450]/50 hover:text-[#f6d489] active:scale-90"
@@ -381,6 +409,12 @@ export default function App() {
           </div>
         </nav>
 
+        <AppSheet
+          open={appOpen}
+          onClose={() => setAppOpen(false)}
+          installEvt={installEvt}
+          onToast={showToast}
+        />
         <SettingsSheet
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
